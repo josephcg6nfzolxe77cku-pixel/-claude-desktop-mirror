@@ -1,0 +1,53 @@
+name: Sync Claude Desktop
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Get latest URLs
+        id: meta
+        run: |
+          WIN_URL=$(curl -Ls -o /dev/null -w "%{url_effective}" \
+            "https://api.anthropic.com/api/desktop/win32/x64/msix/latest/redirect")
+          MAC_URL=$(curl -Ls -o /dev/null -w "%{url_effective}" \
+            "https://api.anthropic.com/api/desktop/darwin/arm64/dmg/latest/redirect")
+          VERSION=$(echo "$WIN_URL" | grep -oP '(?<=/x64/)[0-9.]+')
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "win_url=$WIN_URL" >> $GITHUB_OUTPUT
+          echo "mac_url=$MAC_URL" >> $GITHUB_OUTPUT
+          echo "Windows: $WIN_URL"
+          echo "macOS: $MAC_URL"
+          echo "Version: $VERSION"
+
+      - name: Check existing release
+        id: check
+        run: |
+          CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/tags/v${{ steps.meta.outputs.version }}")
+          echo "exists=$([ "$CODE" = "200" ] && echo true || echo false)" >> $GITHUB_OUTPUT
+          echo "HTTP $CODE for v${{ steps.meta.outputs.version }}"
+
+      - name: Download installers
+        if: steps.check.outputs.exists == 'false'
+        run: |
+          curl -L "${{ steps.meta.outputs.win_url }}" -o ClaudeSetup-win-x64.msix
+          curl -L "${{ steps.meta.outputs.mac_url }}" -o Claude-mac-arm64.dmg
+
+      - name: Create release
+        if: steps.check.outputs.exists == 'false'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.meta.outputs.version }}
+          name: Claude Desktop v${{ steps.meta.outputs.version }}
+          body: "Auto-synced from Anthropic CDN"
+          files: |
+            ClaudeSetup-win-x64.msix
+            Claude-mac-arm64.dmg
